@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Idempotent ledger live</title>
-<meta name="claude:search" content="An interactive simulation of a double-entry payment ledger. Send transfers, lose responses on purpose, fire 100 duplicate requests or race 50 transfers, and watch idempotency keys and row locks keep every balance correct. Bold black, white and vermilion layout with live balance bars, a request log and ledger tables, like a payments systems explainer or sandbox.">
+<meta name="claude:search" content="An interactive demo of a double-entry payment ledger, running against the real API or as an in-browser simulation. Send transfers, lose responses on purpose, fire 100 duplicate requests or race 50 transfers, and watch idempotency keys and row locks keep every balance correct. Bold black, white and vermilion layout with live balance bars, a request log and ledger tables, like a payments systems explainer or sandbox.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&family=Sofia+Sans+Condensed:wght@800&display=swap" rel="stylesheet">
@@ -39,14 +39,17 @@ header{border-bottom:2px solid var(--ink)}
 header .wrap{display:flex;flex-wrap:wrap;gap:12px 32px;align-items:end;justify-content:space-between}
 header h1{font-size:clamp(36px,6vw,52px)}
 header p{margin:0;color:var(--mute)}
+header p.mode{color:var(--ink);font-weight:600;margin-top:10px}
+header p.mode.live::before{content:"";display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--acc);margin-right:8px}
 </style>
 <header class="band">
   <div class="wrap">
     <div>
       <h1>Idempotent ledger, live</h1>
-      <p>Break the network on purpose and watch every balance stay correct. A browser simulation of <a href="https://github.com/mhmdalmikail/idempotent-ledger">idempotent-ledger</a>, following the same rules as the real service.</p>
+      <p>Break the network on purpose and watch every balance stay correct. A demo of <a href="https://github.com/mhmdalmikail/idempotent-ledger">idempotent-ledger</a>.</p>
+      <p class="mode" id="mode">Looking for the API…</p>
     </div>
-    <button class="ghost" id="reset">Reset ledger</button>
+    <button class="ghost" id="reset">New sandbox</button>
   </div>
 </header>
 
@@ -115,7 +118,7 @@ form{display:grid;gap:12px}
 <section class="band stress">
   <div class="wrap">
     <h2>Stress the ledger</h2>
-    <p>Each test runs on a fresh copy of the ledger with real concurrency in your browser. Switch a protection off to see what it prevents.</p>
+    <p>Each test runs on fresh accounts, with every request sent at once. Switch a protection off to see what it prevents.</p>
     <div class="cards">
       <div class="card">
         <h3>Retry storm: 100 identical requests at once</h3>
@@ -128,7 +131,7 @@ form{display:grid;gap:12px}
       <div class="card">
         <h3>Race: 50 transfers for a balance that covers 10</h3>
         <p class="mute">Alice has $100.00. Fifty different $10.00 transfers to Bob arrive at the same moment.</p>
-        <label class="chk"><input type="checkbox" id="race-locks" checked><span>Row locks on (<code>SELECT … FOR UPDATE</code>)</span></label>
+        <label class="chk"><input type="checkbox" id="race-locks" checked><span>Row locks on (<code>SELECT … FOR UPDATE</code>) <small id="race-note" hidden>Always on in the real service.</small></span></label>
         <div class="acts"><button id="race">Start the race</button></div>
         <div class="out" id="race-out"><span class="big">—</span><span class="mute">transfers succeeded</span></div>
         <div class="cmp" id="race-cmp"></div>
@@ -183,7 +186,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:8px 24px;justify-content:space-betw
 </style>
 <footer class="band">
   <div class="wrap">
-    <span>Simulation only: no real money, nothing leaves your browser. The real service uses Python, FastAPI and PostgreSQL.</span>
+    <span>Live mode sends real requests to the API (FastAPI and PostgreSQL). Simulation mode runs the same rules in your browser. No real money either way.</span>
     <a href="https://github.com/mhmdalmikail/idempotent-ledger">Source and tests on GitHub</a>
   </div>
 </footer>
@@ -195,9 +198,13 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">"
 const fmt = c => (c < 0 ? "-" : "") + "$" + (Math.abs(c) / 100).toFixed(2);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const jitter = (a, b) => a + Math.random() * (b - a);
+const short = id => String(id).slice(0, 8);
+const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2));
+const newKey = () => "pay-" + Math.random().toString(36).slice(2, 8);
 const PEOPLE = ["alice", "bob", "carol"];
+const SEED = { alice: 10000, bob: 2000, carol: 0 };
 
-// ---- the ledger engine: same rules as the real service ----------------------------------------
+// ---- simulation engine: the same rules as the real service ------------------------------------
 function makeLedger(seed) {
   const L = { acc: { external: { bal: 0, neg: true } }, entries: [], keys: new Map(), outbox: [], locks: {}, tid: 0 };
   for (const [name, cents] of Object.entries(seed)) {
@@ -207,8 +214,7 @@ function makeLedger(seed) {
   return L;
 }
 
-// Writes balances and the two entries. `fromRead` is the balance the transaction read earlier:
-// with a lock it is still current; without one it may be stale, which is how updates get lost.
+// `fromRead` is the balance read earlier: current under a lock, possibly stale without one.
 function post(L, from, to, amt, fromRead) {
   const id = "t" + (++L.tid);
   L.acc[from].bal = fromRead - amt;
@@ -217,7 +223,7 @@ function post(L, from, to, amt, fromRead) {
   return id;
 }
 
-// Per-account mutex, acquired in sorted order so A->B and B->A never deadlock.
+// Per-account mutex, taken in sorted order so A->B and B->A never deadlock.
 async function lock(L, names) {
   const releases = [];
   for (const n of [...new Set(names)].sort()) {
@@ -245,9 +251,8 @@ async function execute(L, req, opt) {
   }
 }
 
-// One "database transaction" per request. A repeat of an in-flight key waits for the first one,
-// like Postgres making a second INSERT wait on the unique index, then gets the stored response.
-async function transfer(L, key, req, opt) {
+// A repeat of an in-flight key waits for the first request (as Postgres waits on the unique index).
+async function simTransfer(L, key, req, opt) {
   const hash = JSON.stringify(req);
   const found = L.keys.get(key);
   if (found) {
@@ -265,88 +270,192 @@ async function transfer(L, key, req, opt) {
 
 const sumFor = (L, acct) => L.entries.filter(e => e.acct === acct).reduce((s, e) => s + e.amt, 0);
 
-// ---- main demo ---------------------------------------------------------------------------------
-let L, log;
-const SAFE = { locks: true };
-const newKey = () => "pay-" + Math.random().toString(36).slice(2, 8);
-
-function reset() {
-  L = makeLedger({ alice: 10000, bob: 2000, carol: 0 });
-  log = [];
-  $("#key").value = newKey();
-  note("info", "Ledger reset: Alice $100.00, Bob $20.00, Carol $0.00.");
-  render();
+// ---- two backends, one interface --------------------------------------------------------------
+// transfer(key, {from, to, amt}) -> {status, replayed, body: {id} | {error}}
+// snapshot() -> everything the page draws; sandbox(seed) -> fresh accounts for a stress test.
+function simBackend() {
+  let L;
+  const sandboxOf = S => ({
+    transfer: (key, req, opt) => simTransfer(S, key, req, opt),
+    balance: async n => S.acc[n].bal,
+    entriesSum: async n => sumFor(S, n),
+  });
+  return {
+    live: false,
+    async setup() { L = makeLedger(SEED); },
+    transfer: (key, req) => simTransfer(L, key, req, { locks: true }),
+    async snapshot() {
+      return {
+        balances: Object.fromEntries(PEOPLE.map(p => [p, L.acc[p].bal])),
+        matches: Object.keys(L.acc).every(a => L.acc[a].bal === sumFor(L, a)),
+        sumZero: L.entries.reduce((s, e) => s + e.amt, 0) === 0,
+        entries: L.entries.slice(-8).reverse(),
+        keys: [...L.keys.entries()].slice(-6).reverse().map(([k, r]) =>
+          ({ key: k, status: r.res ? r.res.status : "…", transfer: r.res && r.res.body.id })),
+        outbox: L.outbox.slice(-6).reverse().map(o => ({ label: `${o.type} ${o.id}`, amt: o.amt, state: o.state })),
+      };
+    },
+    async tick() { const next = L.outbox.find(o => o.state === "pending"); if (next) next.state = "delivered"; },
+    async sandbox(seed) { return sandboxOf(makeLedger(seed)); },
+  };
 }
+
+function liveBackend() {
+  const EXTERNAL = "00000000-0000-0000-0000-000000000001";
+  let ids = {};
+
+  async function call(method, path, body, key) {
+    const headers = { "content-type": "application/json" };
+    if (key) headers["Idempotency-Key"] = key;
+    const r = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined });
+    const data = await r.json().catch(() => ({}));
+    return { status: r.status, data, replayed: r.headers.get("Idempotent-Replayed") === "true" };
+  }
+  const toApi = (m, req) => ({ from_account_id: m[req.from], to_account_id: m[req.to], amount_cents: req.amt, currency: "USD" });
+  const norm = r => ({
+    status: r.status, replayed: r.replayed,
+    body: r.status === 201 ? { id: short(r.data.id) } : { error: (r.data.error && r.data.error.code) || `HTTP ${r.status}` },
+  });
+  async function makeAccounts(seed) {
+    const m = {};
+    for (const [name, cents] of Object.entries(seed)) {
+      m[name] = (await call("POST", "/accounts", { name, currency: "USD" })).data.id;
+      if (cents) await call("POST", "/transfers", { from_account_id: EXTERNAL, to_account_id: m[name], amount_cents: cents, currency: "USD" }, "seed-" + uid());
+    }
+    return m;
+  }
+  const entriesOf = async id => (await call("GET", `/accounts/${id}/entries?limit=500`)).data;
+  const sandboxOf = m => ({
+    transfer: (key, req) => call("POST", "/transfers", toApi(m, req), key).then(norm),
+    balance: async n => (await call("GET", `/accounts/${m[n]}`)).data.balance_cents,
+    entriesSum: async n => (await entriesOf(m[n])).reduce((s, e) => s + e.amount_cents, 0),
+  });
+
+  return {
+    live: true,
+    async setup() { ids = await makeAccounts(SEED); },
+    transfer: (key, req) => call("POST", "/transfers", toApi(ids, req), key).then(norm),
+    async snapshot() {
+      const [accounts, entryLists, state] = await Promise.all([
+        Promise.all(PEOPLE.map(p => call("GET", `/accounts/${ids[p]}`))),
+        Promise.all(PEOPLE.map(p => entriesOf(ids[p]))),
+        call("GET", "/demo/state").then(r => r.data),
+      ]);
+      const balances = Object.fromEntries(PEOPLE.map((p, i) => [p, accounts[i].data.balance_cents]));
+      const entries = PEOPLE.flatMap((p, i) => entryLists[i].map(e => ({ seq: e.id, id: short(e.transfer_id), acct: p, amt: e.amount_cents })));
+      return {
+        balances,
+        matches: PEOPLE.every((p, i) => balances[p] === entryLists[i].reduce((s, e) => s + e.amount_cents, 0)),
+        sumZero: state.entries_sum_cents === 0,
+        entries: entries.sort((a, b) => b.seq - a.seq).slice(0, 8),
+        keys: state.idempotency_keys.slice(0, 6).map(k => ({ key: k.key, status: k.status_code, transfer: k.transfer_id && short(k.transfer_id) })),
+        outbox: state.outbox.slice(0, 6).map(o => ({
+          label: `${o.event_type} ${short(o.transfer_id)}`, amt: o.amount_cents,
+          state: o.published ? "delivered" : o.dead_lettered ? "dead-lettered" : "pending",
+        })),
+      };
+    },
+    async tick() {}, // the real outbox worker delivers events; the next snapshot shows it
+    async sandbox(seed) { return sandboxOf(await makeAccounts(seed)); },
+  };
+}
+
+async function detect() {
+  if (location.protocol === "file:") return simBackend();
+  try {
+    const ctl = new AbortController();
+    setTimeout(() => ctl.abort(), 1500);
+    const r = await fetch("/demo/state", { signal: ctl.signal });
+    if (r.ok && (await r.json()).demo === true) return liveBackend();
+  } catch (_) { /* no API here: fall back to the simulation */ }
+  return simBackend();
+}
+
+// ---- main demo ---------------------------------------------------------------------------------
+let api, log = [], busy = false;
 
 function note(kind, html) {
   log.unshift({ kind, html });
   log = log.slice(0, 10);
+  drawLog();
+}
+
+function drawLog() {
+  const icon = { ok: "✓", bad: "✗", info: "·" };
+  $("#log").innerHTML = log.map(l => `<li class="${l.kind}"><span>${icon[l.kind]}</span><span>${l.html}</span></li>`).join("");
+}
+
+async function reset() {
+  $("#reset").disabled = true;
+  await api.setup();
+  log = [];
+  $("#key").value = newKey();
+  note("info", `New sandbox: Alice $100.00, Bob $20.00, Carol $0.00${api.live ? " (real accounts in PostgreSQL)" : ""}.`);
+  await refresh();
+  $("#reset").disabled = false;
 }
 
 async function send(e) {
   e.preventDefault();
   const req = { from: $("#from").value, to: $("#to").value, amt: Math.round(parseFloat($("#amt").value) * 100) };
-  if (req.from === req.to) { note("bad", "From and To must be different accounts."); return render(); }
-  if (!(req.amt > 0)) { note("bad", "Enter an amount above $0.00."); return render(); }
+  if (req.from === req.to) return note("bad", "From and To must be different accounts.");
+  if (!(req.amt > 0)) return note("bad", "Enter an amount above $0.00.");
   let key = $("#key").value.trim() || newKey();
   $("#key").value = key;
   const lose = $("#lose").checked, naive = $("#naive").checked;
   $("#send").disabled = true;
-  const label = `${fmt(req.amt)} ${esc(req.from)} → ${esc(req.to)}`;
-  note("info", `POST /transfers ${label} · key <code>${esc(key)}</code>`);
-  render();
-
-  let res = await transfer(L, key, req, SAFE);
-  let charges = res.status === 201 && !res.replayed ? 1 : 0;
-  if (lose) {
-    note("bad", "Response lost: timed out. The client doesn't know if the money moved.");
-    render();
-    await sleep(800);
-    if (naive) { key = newKey(); note("info", `Retrying with a NEW key <code>${esc(key)}</code>…`); }
-    else note("info", `Retrying with the SAME key <code>${esc(key)}</code>…`);
-    render();
-    res = await transfer(L, key, req, SAFE);
-    if (res.status === 201 && !res.replayed) charges++;
+  note("info", `POST /transfers ${fmt(req.amt)} ${esc(req.from)} → ${esc(req.to)} · key <code>${esc(key)}</code>`);
+  try {
+    let res = await api.transfer(key, req);
+    let charges = res.status === 201 && !res.replayed ? 1 : 0;
+    if (lose) {
+      // The request really reached the ledger; we just throw its response away.
+      note("bad", "Response lost: timed out. The client doesn't know if the money moved.");
+      await refresh();
+      await sleep(800);
+      if (naive) { key = newKey(); note("info", `Retrying with a NEW key <code>${esc(key)}</code>…`); }
+      else note("info", `Retrying with the SAME key <code>${esc(key)}</code>…`);
+      res = await api.transfer(key, req);
+      if (res.status === 201 && !res.replayed) charges++;
+    }
+    if (res.status === 201 && res.replayed) note("ok", `201 replayed (Idempotent-Replayed: true). Same transfer ${esc(res.body.id)}, no new charge.`);
+    else if (res.status === 201) note("ok", `201 created: transfer ${esc(res.body.id)}.`);
+    else note("bad", `${res.status} ${esc(res.body.error)}${res.replayed ? " (stored response replayed)" : ""}.`);
+    if (charges > 1) note("bad", `${esc(req.from)} was charged ${charges} times for one payment. That's the bug idempotency keys prevent.`);
+  } catch (err) {
+    note("bad", `Request failed: ${esc(err.message)}`);
   }
-
-  if (res.status === 201 && res.replayed) note("ok", `201 replayed (Idempotent-Replayed: true). Same transfer ${esc(res.body.id)}, no new charge.`);
-  else if (res.status === 201) note("ok", `201 created: transfer ${esc(res.body.id)}.`);
-  else note("bad", `${res.status} ${esc(res.body.error)}${res.replayed ? " (stored response replayed)" : ""}.`);
-  if (charges > 1) note("bad", `${esc(req.from)} was charged ${charges} times for one payment. That's the bug idempotency keys prevent.`);
   $("#send").disabled = false;
-  render();
+  await refresh();
 }
 
-function render() {
-  const max = Math.max(1, ...PEOPLE.map(p => L.acc[p].bal));
+async function refresh() {
+  if (busy || !api) return;
+  busy = true;
+  try { draw(await api.snapshot()); } catch (_) { /* a failed poll just waits for the next one */ }
+  busy = false;
+}
+
+function draw(v) {
+  const max = Math.max(1, ...PEOPLE.map(p => v.balances[p]));
   $("#bars").innerHTML = PEOPLE.map((p, i) => `
     <div class="bar ${i ? "ink" : ""}">
-      <div class="top"><span>${p[0].toUpperCase() + p.slice(1)}</span><b>${fmt(L.acc[p].bal)}</b></div>
-      <div class="track"><div class="fill" style="width:${Math.max(0, L.acc[p].bal) / max * 100}%"></div></div>
+      <div class="top"><span>${p[0].toUpperCase() + p.slice(1)}</span><b>${fmt(v.balances[p])}</b></div>
+      <div class="track"><div class="fill" style="width:${Math.max(0, v.balances[p]) / max * 100}%"></div></div>
     </div>`).join("");
-  const icon = { ok: "✓", bad: "✗", info: "·" };
-  $("#log").innerHTML = log.map(l => `<li class="${l.kind}"><span>${icon[l.kind]}</span><span>${l.html}</span></li>`).join("");
 
-  const total = L.entries.reduce((s, e) => s + e.amt, 0);
-  const matches = Object.keys(L.acc).every(a => L.acc[a].bal === sumFor(L, a));
-  const nonNeg = PEOPLE.every(p => L.acc[p].bal >= 0);
-  const checks = [[total === 0, "Entries sum to $0.00"], [matches, "Every balance equals its entries"], [nonNeg, "No negative balances"]];
+  const nonNeg = PEOPLE.every(p => v.balances[p] >= 0);
+  const checks = [[v.sumZero, "Entries sum to $0.00"], [v.matches, "Every balance equals its entries"], [nonNeg, "No negative balances"]];
   $("#inv").innerHTML = checks.map(([ok, t]) => `<li class="${ok ? "" : "bad"}">${ok ? "✓" : "✗"} ${t}</li>`).join("");
 
   const rows = (list, fn, cols) => list.length ? list.map(fn).join("") : `<tr class="empty"><td colspan="${cols}">Nothing yet</td></tr>`;
-  $("#entries").innerHTML = rows(L.entries.slice(-8).reverse(), e =>
-    `<tr><td>${e.id}</td><td>${e.acct}</td><td class="n ${e.amt < 0 ? "neg" : ""}">${fmt(e.amt)}</td></tr>`, 3);
-  $("#keys").innerHTML = rows([...L.keys.entries()].slice(-6).reverse(), ([k, r]) =>
-    `<tr><td><code>${esc(k)}</code></td><td>${r.res ? r.res.status : "…"}</td><td>${r.res && r.res.body.id ? r.res.body.id : "—"}</td></tr>`, 3);
-  $("#outbox").innerHTML = rows(L.outbox.slice(-6).reverse(), o =>
-    `<tr><td>${o.type} ${o.id}</td><td class="n">${fmt(o.amt)}</td><td><span class="pill ${o.state === "pending" ? "pend" : ""}">${o.state}</span></td></tr>`, 3);
+  $("#entries").innerHTML = rows(v.entries, e =>
+    `<tr><td>${esc(e.id)}</td><td>${esc(e.acct)}</td><td class="n ${e.amt < 0 ? "neg" : ""}">${fmt(e.amt)}</td></tr>`, 3);
+  $("#keys").innerHTML = rows(v.keys, k =>
+    `<tr><td><code>${esc(k.key)}</code></td><td>${esc(k.status)}</td><td>${k.transfer ? esc(k.transfer) : "—"}</td></tr>`, 3);
+  $("#outbox").innerHTML = rows(v.outbox, o =>
+    `<tr><td>${esc(o.label)}</td><td class="n">${fmt(o.amt)}</td><td><span class="pill ${o.state === "pending" ? "pend" : ""}">${esc(o.state)}</span></td></tr>`, 3);
 }
-
-// The outbox worker: delivers one pending event at a time.
-setInterval(() => {
-  const next = L && L.outbox.find(o => o.state === "pending");
-  if (next) { next.state = "delivered"; render(); }
-}, 1400);
 
 // ---- stress tests ------------------------------------------------------------------------------
 function cmp(rows) {
@@ -358,41 +467,77 @@ function cmp(rows) {
 
 async function storm() {
   const idem = $("#storm-idem").checked;
-  const S = makeLedger({ alice: 10000, bob: 0 });
-  const req = { from: "alice", to: "bob", amt: 2500 };
   $("#storm").disabled = true;
-  const results = await Promise.all(Array.from({ length: 100 }, (_, i) => transfer(S, idem ? "lunch-001" : "lunch-" + i, req, SAFE)));
-  const charged = results.filter(r => r.status === 201 && !r.replayed).length;
-  const replays = results.filter(r => r.replayed).length;
-  const rejected = results.filter(r => r.status === 422 && !r.replayed).length;
-  $("#storm-out").innerHTML = `<span class="big ${charged > 1 ? "bad" : ""}">${charged}</span><span class="mute">time${charged === 1 ? "" : "s"} Alice was charged · ${replays} replayed · ${rejected} rejected for low balance</span>`;
-  $("#storm-cmp").innerHTML = cmp([["Bob should receive", 2500], ["Bob actually received", S.acc.bob.bal, S.acc.bob.bal !== 2500]]);
+  $("#storm-out").innerHTML = `<span class="big">…</span><span class="mute">sending 100 requests</span>`;
+  try {
+    const S = await api.sandbox({ alice: 10000, bob: 0 });
+    const req = { from: "alice", to: "bob", amt: 2500 };
+    const run = uid().slice(0, 6);
+    const results = await Promise.all(Array.from({ length: 100 }, (_, i) =>
+      S.transfer(idem ? `lunch-${run}` : `lunch-${run}-${i}`, req, { locks: true })));
+    const charged = results.filter(r => r.status === 201 && !r.replayed).length;
+    const replays = results.filter(r => r.replayed).length;
+    const rejected = results.filter(r => r.status === 422 && !r.replayed).length;
+    const bob = await S.balance("bob");
+    $("#storm-out").innerHTML = `<span class="big ${charged > 1 ? "bad" : ""}">${charged}</span><span class="mute">time${charged === 1 ? "" : "s"} Alice was charged · ${replays} replayed · ${rejected} rejected for low balance</span>`;
+    $("#storm-cmp").innerHTML = cmp([["Bob should receive", 2500], ["Bob actually received", bob, bob !== 2500]]);
+  } catch (err) {
+    $("#storm-out").innerHTML = `<span class="big bad">!</span><span class="mute">${esc(err.message)}</span>`;
+  }
   $("#storm").disabled = false;
+  refresh();
 }
 
 async function race() {
-  const locks = $("#race-locks").checked;
-  const R = makeLedger({ alice: 10000, bob: 0 });
+  const locks = api.live || $("#race-locks").checked;
   $("#race").disabled = true;
-  const results = await Promise.all(Array.from({ length: 50 }, (_, i) =>
-    transfer(R, "race-" + i, { from: "alice", to: "bob", amt: 1000 }, { locks })));
-  const ok = results.filter(r => r.status === 201).length;
-  const created = R.acc.alice.bal + R.acc.bob.bal - 10000;
-  $("#race-out").innerHTML = `<span class="big ${ok > 10 ? "bad" : ""}">${ok}</span><span class="mute">transfers succeeded${created ? ` · ${fmt(created)} of money appeared from nowhere` : " · not a cent created or lost"}</span>`;
-  $("#race-cmp").innerHTML = cmp([
-    ["Alice's balance", R.acc.alice.bal],
-    ["Alice's entries say", sumFor(R, "alice"), R.acc.alice.bal !== sumFor(R, "alice")],
-    ["Bob received", R.acc.bob.bal, R.acc.bob.bal > 10000],
-  ]);
+  $("#race-out").innerHTML = `<span class="big">…</span><span class="mute">racing 50 transfers</span>`;
+  try {
+    const R = await api.sandbox({ alice: 10000, bob: 0 });
+    const run = uid().slice(0, 6);
+    const results = await Promise.all(Array.from({ length: 50 }, (_, i) =>
+      R.transfer(`race-${run}-${i}`, { from: "alice", to: "bob", amt: 1000 }, { locks })));
+    const ok = results.filter(r => r.status === 201).length;
+    const [alice, bob, aliceEntries] = await Promise.all([R.balance("alice"), R.balance("bob"), R.entriesSum("alice")]);
+    const created = alice + bob - 10000;
+    $("#race-out").innerHTML = `<span class="big ${ok > 10 ? "bad" : ""}">${ok}</span><span class="mute">transfers succeeded${created ? ` · ${fmt(created)} of money appeared from nowhere` : " · not a cent created or lost"}</span>`;
+    $("#race-cmp").innerHTML = cmp([
+      ["Alice's balance", alice],
+      ["Alice's entries say", aliceEntries, alice !== aliceEntries],
+      ["Bob received", bob, bob > 10000],
+    ]);
+  } catch (err) {
+    $("#race-out").innerHTML = `<span class="big bad">!</span><span class="mute">${esc(err.message)}</span>`;
+  }
   $("#race").disabled = false;
+  refresh();
 }
 
-$("#f").addEventListener("submit", send);
-$("#newkey").addEventListener("click", () => { $("#key").value = newKey(); });
-$("#reset").addEventListener("click", reset);
-$("#storm").addEventListener("click", storm);
-$("#race").addEventListener("click", race);
-reset();
+async function start() {
+  api = await detect();
+  const mode = $("#mode");
+  if (api.live) {
+    mode.textContent = "Live: every button sends real requests to the API and PostgreSQL.";
+    mode.classList.add("live");
+    $("#race-locks").disabled = true;
+    $("#race-note").hidden = false;
+  } else {
+    mode.textContent = "Simulation: the API isn't running here, so the same rules run in your browser. Run docker compose up and open localhost:8000 for the real thing.";
+  }
+  $("#f").addEventListener("submit", send);
+  $("#newkey").addEventListener("click", () => { $("#key").value = newKey(); });
+  $("#reset").addEventListener("click", reset);
+  $("#storm").addEventListener("click", storm);
+  $("#race").addEventListener("click", race);
+  try {
+    await reset();
+  } catch (err) {
+    mode.textContent = `Couldn't set up the sandbox: ${err.message}`;
+  }
+  setInterval(async () => { await api.tick(); refresh(); }, 1500);
+}
+
+start();
 }
 </script>
 <script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
