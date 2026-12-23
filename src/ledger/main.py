@@ -1,10 +1,11 @@
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Annotated
 from uuid import UUID
 
 import asyncpg
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from . import service
@@ -31,7 +32,11 @@ async def lifespan(app: FastAPI):
     await app.state.pool.close()
 
 
-def create_app() -> FastAPI:
+def create_app(demo_mode: bool | None = None) -> FastAPI:
+    """`demo_mode` adds the browser demo and a read-only state endpoint. Never enable it in production:
+    it shows recent idempotency keys and events from every client."""
+    if demo_mode is None:
+        demo_mode = get_settings().demo_mode
     app = FastAPI(title="Idempotent Ledger", version="1.0.0", lifespan=lifespan)
     app.add_middleware(RequestContextMiddleware)
 
@@ -102,7 +107,30 @@ def create_app() -> FastAPI:
         headers = {"Idempotent-Replayed": "true"} if result.replayed else {}
         return JSONResponse(result.body, status_code=result.status_code, headers=headers)
 
+    if demo_mode:
+        add_demo_routes(app)
     return app
+
+
+def add_demo_routes(app: FastAPI) -> None:
+    page = Path(__file__).with_name("static") / "index.html"
+
+    @app.get("/", include_in_schema=False)
+    async def demo_page():
+        return HTMLResponse(page.read_text())
+
+    @app.get("/demo/state", tags=["demo"])
+    async def demo_state(pool: PoolDep, limit: int = Query(8, ge=1, le=50)):
+        """Recent idempotency keys and outbox events, plus the global entry total (always 0)."""
+        keys = await pool.fetch(
+            "SELECT key, status_code, response_body->>'id' AS transfer_id FROM idempotency_keys "
+            "ORDER BY created_at DESC LIMIT $1", limit)
+        events = await pool.fetch(
+            "SELECT id, event_type, payload->>'id' AS transfer_id, (payload->>'amount_cents')::bigint AS amount_cents, "
+            "published_at IS NOT NULL AS published, dead_lettered FROM outbox_events ORDER BY id DESC LIMIT $1", limit)
+        total = await pool.fetchval("SELECT COALESCE(SUM(amount_cents), 0) FROM ledger_entries")
+        return {"demo": True, "entries_sum_cents": total,
+                "idempotency_keys": [dict(r) for r in keys], "outbox": [dict(r) for r in events]}
 
 
 app = create_app()

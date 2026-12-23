@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Idempotent ledger live</title>
+<meta name="claude:search" content="An interactive simulation of a double-entry payment ledger. Send transfers, lose responses on purpose, fire 100 duplicate requests or race 50 transfers, and watch idempotency keys and row locks keep every balance correct. Bold black, white and vermilion layout with live balance bars, a request log and ledger tables, like a payments systems explainer or sandbox.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&family=Sofia+Sans+Condensed:wght@800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#120d0b);--ink:light-dark(#0b0b0b,#f4ede9);--acc:#ff4a1c;--mute:light-dark(#5f5f5f,#ab9f99);--line:light-dark(#e4e4e4,#2d221e);--panel:light-dark(#f5f5f4,#1c1512)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 "Instrument Sans",system-ui,sans-serif;overflow-x:clip}
+h1,h2,.big{font-family:"Sofia Sans Condensed","Arial Narrow",sans-serif;font-weight:800;line-height:1.05;margin:0}
+h2{font-size:clamp(28px,4vw,40px)}
+p{margin:.4em 0;max-width:68ch}
+a{color:inherit}
+.band{padding-block:clamp(28px,4vw,56px);padding-inline:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.scroll{overflow-x:auto}
+button,input,select{font:inherit;font-size:16px}
+button{min-height:44px;padding:0 18px;border:2px solid var(--ink);background:var(--ink);color:var(--bg);font-weight:600;cursor:pointer;border-radius:0}
+button.ghost{background:transparent;color:var(--ink)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+input[type=text],input[type=number],select{min-height:44px;width:100%;padding:0 10px;border:2px solid var(--ink);background:var(--bg);color:var(--ink);border-radius:0}
+label.chk{display:flex;gap:10px;align-items:flex-start;cursor:pointer;padding:6px 0}
+label.chk input{width:22px;height:22px;accent-color:var(--acc);flex:none;margin-top:2px}
+small,.mute{color:var(--mute)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{border-bottom:2px solid var(--ink)}
+header .wrap{display:flex;flex-wrap:wrap;gap:12px 32px;align-items:end;justify-content:space-between}
+header h1{font-size:clamp(36px,6vw,52px)}
+header p{margin:0;color:var(--mute)}
+</style>
+<header class="band">
+  <div class="wrap">
+    <div>
+      <h1>Idempotent ledger, live</h1>
+      <p>Break the network on purpose and watch every balance stay correct. A browser simulation of <a href="https://github.com/mhmdalmikail/idempotent-ledger">idempotent-ledger</a>, following the same rules as the real service.</p>
+    </div>
+    <button class="ghost" id="reset">Reset ledger</button>
+  </div>
+</header>
+
+<style>
+.demo{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(20px,4vw,48px)}
+@media(max-width:820px){.demo{grid-template-columns:minmax(0,1fr)}}
+form{display:grid;gap:12px}
+.row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+.keyrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+.lbl{font-weight:600;font-size:14px;display:block;margin-bottom:4px}
+.acts{display:flex;flex-wrap:wrap;gap:8px}
+.bars{display:grid;gap:14px;margin-bottom:24px}
+.bar .top{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.bar .top b{font-family:"Sofia Sans Condensed","Arial Narrow",sans-serif;font-size:clamp(28px,4vw,40px);line-height:1}
+.track{height:28px;background:var(--panel);margin-top:4px}
+.fill{height:100%;background:var(--acc);transition:width .35s}
+.bar.ink .fill{background:var(--ink)}
+#log{list-style:none;margin:0;padding:0;border-top:2px solid var(--ink);font-size:14px}
+#log li{padding:7px 0;border-bottom:1px solid var(--line);display:grid;grid-template-columns:22px minmax(0,1fr);gap:6px}
+#log li.bad{color:var(--acc);font-weight:600}
+#log li.info{color:var(--mute)}
+#log code{font-size:13px}
+.hint{font-size:14px;background:var(--panel);padding:10px 12px}
+</style>
+<section class="band">
+  <div class="wrap demo">
+    <div>
+      <h2>Send a transfer</h2>
+      <p class="mute">Every request carries an <b>Idempotency-Key</b>. Same key, same payment.</p>
+      <form id="f">
+        <div class="row">
+          <div><label class="lbl" for="from">From</label><select id="from"><option>alice</option><option>bob</option><option>carol</option></select></div>
+          <div><label class="lbl" for="to">To</label><select id="to"><option>bob</option><option>carol</option><option>alice</option></select></div>
+        </div>
+        <div><label class="lbl" for="amt">Amount (USD)</label><input id="amt" type="number" min="0.01" step="0.01" value="25.00" inputmode="decimal"></div>
+        <div>
+          <label class="lbl" for="key">Idempotency-Key</label>
+          <div class="keyrow"><input id="key" type="text" autocomplete="off" spellcheck="false"><button type="button" class="ghost" id="newkey">New key</button></div>
+        </div>
+        <label class="chk"><input type="checkbox" id="lose"><span><b>Lose the response.</b> The ledger moves the money, then the reply times out. The client can't tell whether the payment went through, so it retries.</span></label>
+        <label class="chk"><input type="checkbox" id="naive"><span><b>Naive client.</b> On retry, it sends a <em>new</em> key instead of the same one.</span></label>
+        <div class="acts"><button type="submit" id="send">Send transfer</button></div>
+        <p class="hint" id="hint">Try it: press Send twice without changing the key. Then switch on “Lose the response”, and after that the naive client too.</p>
+      </form>
+    </div>
+    <div>
+      <div class="bars" id="bars"></div>
+      <ul id="log" aria-live="polite"></ul>
+    </div>
+  </div>
+</section>
+
+<style>
+.stress{background:var(--acc);color:#120d0b}
+.stress h2,.stress p{color:#120d0b}
+.stress .wrap>p{max-width:72ch}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:clamp(20px,3vw,40px);margin-top:24px}
+.card{background:var(--bg);color:var(--ink);padding:clamp(18px,3vw,28px);display:grid;gap:12px;align-content:start}
+.card h3{margin:0;font-size:20px}
+.out{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 16px;align-items:baseline;border-top:2px solid var(--ink);padding-top:12px}
+.out .big{font-size:clamp(40px,6vw,56px)}
+.out .big.bad{color:var(--acc)}
+.cmp{display:grid;gap:8px;font-size:14px}
+.cmp .track{height:18px}
+</style>
+<section class="band stress">
+  <div class="wrap">
+    <h2>Stress the ledger</h2>
+    <p>Each test runs on a fresh copy of the ledger with real concurrency in your browser. Switch a protection off to see what it prevents.</p>
+    <div class="cards">
+      <div class="card">
+        <h3>Retry storm: 100 identical requests at once</h3>
+        <p class="mute">Alice has $100.00 and sends Bob $25.00, but the client fires the same request 100 times.</p>
+        <label class="chk"><input type="checkbox" id="storm-idem" checked><span>Idempotency keys on</span></label>
+        <div class="acts"><button id="storm">Fire 100 requests</button></div>
+        <div class="out" id="storm-out"><span class="big">—</span><span class="mute">times Alice was charged</span></div>
+        <div class="cmp" id="storm-cmp"></div>
+      </div>
+      <div class="card">
+        <h3>Race: 50 transfers for a balance that covers 10</h3>
+        <p class="mute">Alice has $100.00. Fifty different $10.00 transfers to Bob arrive at the same moment.</p>
+        <label class="chk"><input type="checkbox" id="race-locks" checked><span>Row locks on (<code>SELECT … FOR UPDATE</code>)</span></label>
+        <div class="acts"><button id="race">Start the race</button></div>
+        <div class="out" id="race-out"><span class="big">—</span><span class="mute">transfers succeeded</span></div>
+        <div class="cmp" id="race-cmp"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+.inv{display:flex;flex-wrap:wrap;gap:8px 28px;font-weight:600;margin:0 0 24px;padding:0;list-style:none}
+.inv li.bad{color:var(--acc)}
+.tables{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:clamp(20px,3vw,36px)}
+.tables h3{font-size:18px;margin:0 0 4px}
+.tables p{font-size:14px;margin:0 0 10px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{text-align:left;font-weight:600;border-bottom:2px solid var(--ink);padding:6px 6px 6px 0}
+td{border-bottom:1px solid var(--line);padding:6px 6px 6px 0;vertical-align:top}
+td.n{text-align:right;font-variant-numeric:tabular-nums}
+td.neg{color:var(--acc)}
+.pill{display:inline-block;padding:0 8px;border:1.5px solid currentColor;font-size:12px;font-weight:600}
+.pill.pend{color:var(--acc)}
+.empty td{color:var(--mute)}
+</style>
+<section class="band">
+  <div class="wrap">
+    <h2>Inside the ledger</h2>
+    <p class="mute">What the database holds after your transfers. The checks below run after every change.</p>
+    <ul class="inv" id="inv"></ul>
+    <div class="tables">
+      <div>
+        <h3>Ledger entries</h3>
+        <p class="mute">Double entry: each transfer is one debit and one credit.</p>
+        <div class="scroll"><table><thead><tr><th>Transfer</th><th>Account</th><th>Amount</th></tr></thead><tbody id="entries"></tbody></table></div>
+      </div>
+      <div>
+        <h3>Idempotency keys</h3>
+        <p class="mute">The stored response is replayed for repeats.</p>
+        <div class="scroll"><table><thead><tr><th>Key</th><th>Status</th><th>Transfer</th></tr></thead><tbody id="keys"></tbody></table></div>
+      </div>
+      <div>
+        <h3>Outbox events</h3>
+        <p class="mute">Written in the same transaction; a worker delivers them.</p>
+        <div class="scroll"><table><thead><tr><th>Event</th><th>Amount</th><th>State</th></tr></thead><tbody id="outbox"></tbody></table></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+footer{border-top:2px solid var(--ink)}
+footer .wrap{display:flex;flex-wrap:wrap;gap:8px 24px;justify-content:space-between;font-size:14px}
+</style>
+<footer class="band">
+  <div class="wrap">
+    <span>Simulation only: no real money, nothing leaves your browser. The real service uses Python, FastAPI and PostgreSQL.</span>
+    <a href="https://github.com/mhmdalmikail/idempotent-ledger">Source and tests on GitHub</a>
+  </div>
+</footer>
+
+<script>
+{
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmt = c => (c < 0 ? "-" : "") + "$" + (Math.abs(c) / 100).toFixed(2);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const jitter = (a, b) => a + Math.random() * (b - a);
+const PEOPLE = ["alice", "bob", "carol"];
+
+// ---- the ledger engine: same rules as the real service ----------------------------------------
+function makeLedger(seed) {
+  const L = { acc: { external: { bal: 0, neg: true } }, entries: [], keys: new Map(), outbox: [], locks: {}, tid: 0 };
+  for (const [name, cents] of Object.entries(seed)) {
+    L.acc[name] = { bal: 0, neg: false };
+    if (cents) post(L, "external", name, cents, L.acc.external.bal);
+  }
+  return L;
+}
+
+// Writes balances and the two entries. `fromRead` is the balance the transaction read earlier:
+// with a lock it is still current; without one it may be stale, which is how updates get lost.
+function post(L, from, to, amt, fromRead) {
+  const id = "t" + (++L.tid);
+  L.acc[from].bal = fromRead - amt;
+  L.acc[to].bal += amt;
+  L.entries.push({ id, acct: from, amt: -amt }, { id, acct: to, amt });
+  return id;
+}
+
+// Per-account mutex, acquired in sorted order so A->B and B->A never deadlock.
+async function lock(L, names) {
+  const releases = [];
+  for (const n of [...new Set(names)].sort()) {
+    const prev = L.locks[n] || Promise.resolve();
+    let release;
+    const mine = new Promise(r => (release = r));
+    L.locks[n] = prev.then(() => mine);
+    await prev;
+    releases.push(release);
+  }
+  return () => releases.forEach(r => r());
+}
+
+async function execute(L, req, opt) {
+  const release = opt.locks ? await lock(L, [req.from, req.to]) : () => {};
+  try {
+    const read = L.acc[req.from].bal;
+    await sleep(jitter(3, 15)); // time passes between reading the balance and writing it
+    if (!L.acc[req.from].neg && read < req.amt) return { status: 422, body: { error: "insufficient_funds" } };
+    const id = post(L, req.from, req.to, req.amt, read);
+    L.outbox.push({ id, type: "transfer.completed", amt: req.amt, state: "pending" });
+    return { status: 201, body: { id } };
+  } finally {
+    release();
+  }
+}
+
+// One "database transaction" per request. A repeat of an in-flight key waits for the first one,
+// like Postgres making a second INSERT wait on the unique index, then gets the stored response.
+async function transfer(L, key, req, opt) {
+  const hash = JSON.stringify(req);
+  const found = L.keys.get(key);
+  if (found) {
+    await found.done;
+    if (found.hash !== hash) return { status: 422, body: { error: "idempotency_key_reused" }, replayed: false };
+    return { ...found.res, replayed: true };
+  }
+  let finish;
+  const rec = { hash, done: new Promise(r => (finish = r)), res: null };
+  L.keys.set(key, rec);
+  rec.res = await execute(L, req, opt);
+  finish();
+  return { ...rec.res, replayed: false };
+}
+
+const sumFor = (L, acct) => L.entries.filter(e => e.acct === acct).reduce((s, e) => s + e.amt, 0);
+
+// ---- main demo ---------------------------------------------------------------------------------
+let L, log;
+const SAFE = { locks: true };
+const newKey = () => "pay-" + Math.random().toString(36).slice(2, 8);
+
+function reset() {
+  L = makeLedger({ alice: 10000, bob: 2000, carol: 0 });
+  log = [];
+  $("#key").value = newKey();
+  note("info", "Ledger reset: Alice $100.00, Bob $20.00, Carol $0.00.");
+  render();
+}
+
+function note(kind, html) {
+  log.unshift({ kind, html });
+  log = log.slice(0, 10);
+}
+
+async function send(e) {
+  e.preventDefault();
+  const req = { from: $("#from").value, to: $("#to").value, amt: Math.round(parseFloat($("#amt").value) * 100) };
+  if (req.from === req.to) { note("bad", "From and To must be different accounts."); return render(); }
+  if (!(req.amt > 0)) { note("bad", "Enter an amount above $0.00."); return render(); }
+  let key = $("#key").value.trim() || newKey();
+  $("#key").value = key;
+  const lose = $("#lose").checked, naive = $("#naive").checked;
+  $("#send").disabled = true;
+  const label = `${fmt(req.amt)} ${esc(req.from)} → ${esc(req.to)}`;
+  note("info", `POST /transfers ${label} · key <code>${esc(key)}</code>`);
+  render();
+
+  let res = await transfer(L, key, req, SAFE);
+  let charges = res.status === 201 && !res.replayed ? 1 : 0;
+  if (lose) {
+    note("bad", "Response lost: timed out. The client doesn't know if the money moved.");
+    render();
+    await sleep(800);
+    if (naive) { key = newKey(); note("info", `Retrying with a NEW key <code>${esc(key)}</code>…`); }
+    else note("info", `Retrying with the SAME key <code>${esc(key)}</code>…`);
+    render();
+    res = await transfer(L, key, req, SAFE);
+    if (res.status === 201 && !res.replayed) charges++;
+  }
+
+  if (res.status === 201 && res.replayed) note("ok", `201 replayed (Idempotent-Replayed: true). Same transfer ${esc(res.body.id)}, no new charge.`);
+  else if (res.status === 201) note("ok", `201 created: transfer ${esc(res.body.id)}.`);
+  else note("bad", `${res.status} ${esc(res.body.error)}${res.replayed ? " (stored response replayed)" : ""}.`);
+  if (charges > 1) note("bad", `${esc(req.from)} was charged ${charges} times for one payment. That's the bug idempotency keys prevent.`);
+  $("#send").disabled = false;
+  render();
+}
+
+function render() {
+  const max = Math.max(1, ...PEOPLE.map(p => L.acc[p].bal));
+  $("#bars").innerHTML = PEOPLE.map((p, i) => `
+    <div class="bar ${i ? "ink" : ""}">
+      <div class="top"><span>${p[0].toUpperCase() + p.slice(1)}</span><b>${fmt(L.acc[p].bal)}</b></div>
+      <div class="track"><div class="fill" style="width:${Math.max(0, L.acc[p].bal) / max * 100}%"></div></div>
+    </div>`).join("");
+  const icon = { ok: "✓", bad: "✗", info: "·" };
+  $("#log").innerHTML = log.map(l => `<li class="${l.kind}"><span>${icon[l.kind]}</span><span>${l.html}</span></li>`).join("");
+
+  const total = L.entries.reduce((s, e) => s + e.amt, 0);
+  const matches = Object.keys(L.acc).every(a => L.acc[a].bal === sumFor(L, a));
+  const nonNeg = PEOPLE.every(p => L.acc[p].bal >= 0);
+  const checks = [[total === 0, "Entries sum to $0.00"], [matches, "Every balance equals its entries"], [nonNeg, "No negative balances"]];
+  $("#inv").innerHTML = checks.map(([ok, t]) => `<li class="${ok ? "" : "bad"}">${ok ? "✓" : "✗"} ${t}</li>`).join("");
+
+  const rows = (list, fn, cols) => list.length ? list.map(fn).join("") : `<tr class="empty"><td colspan="${cols}">Nothing yet</td></tr>`;
+  $("#entries").innerHTML = rows(L.entries.slice(-8).reverse(), e =>
+    `<tr><td>${e.id}</td><td>${e.acct}</td><td class="n ${e.amt < 0 ? "neg" : ""}">${fmt(e.amt)}</td></tr>`, 3);
+  $("#keys").innerHTML = rows([...L.keys.entries()].slice(-6).reverse(), ([k, r]) =>
+    `<tr><td><code>${esc(k)}</code></td><td>${r.res ? r.res.status : "…"}</td><td>${r.res && r.res.body.id ? r.res.body.id : "—"}</td></tr>`, 3);
+  $("#outbox").innerHTML = rows(L.outbox.slice(-6).reverse(), o =>
+    `<tr><td>${o.type} ${o.id}</td><td class="n">${fmt(o.amt)}</td><td><span class="pill ${o.state === "pending" ? "pend" : ""}">${o.state}</span></td></tr>`, 3);
+}
+
+// The outbox worker: delivers one pending event at a time.
+setInterval(() => {
+  const next = L && L.outbox.find(o => o.state === "pending");
+  if (next) { next.state = "delivered"; render(); }
+}, 1400);
+
+// ---- stress tests ------------------------------------------------------------------------------
+function cmp(rows) {
+  const max = Math.max(1, ...rows.map(r => Math.abs(r[1])));
+  return rows.map(([label, v, bad]) => `
+    <div><div style="display:flex;justify-content:space-between;gap:8px"><span>${label}</span><b${bad ? ' style="color:var(--acc)"' : ""}>${fmt(v)}</b></div>
+    <div class="track"><div class="fill" style="width:${Math.abs(v) / max * 100}%;${bad ? "" : "background:var(--ink)"}"></div></div></div>`).join("");
+}
+
+async function storm() {
+  const idem = $("#storm-idem").checked;
+  const S = makeLedger({ alice: 10000, bob: 0 });
+  const req = { from: "alice", to: "bob", amt: 2500 };
+  $("#storm").disabled = true;
+  const results = await Promise.all(Array.from({ length: 100 }, (_, i) => transfer(S, idem ? "lunch-001" : "lunch-" + i, req, SAFE)));
+  const charged = results.filter(r => r.status === 201 && !r.replayed).length;
+  const replays = results.filter(r => r.replayed).length;
+  const rejected = results.filter(r => r.status === 422 && !r.replayed).length;
+  $("#storm-out").innerHTML = `<span class="big ${charged > 1 ? "bad" : ""}">${charged}</span><span class="mute">time${charged === 1 ? "" : "s"} Alice was charged · ${replays} replayed · ${rejected} rejected for low balance</span>`;
+  $("#storm-cmp").innerHTML = cmp([["Bob should receive", 2500], ["Bob actually received", S.acc.bob.bal, S.acc.bob.bal !== 2500]]);
+  $("#storm").disabled = false;
+}
+
+async function race() {
+  const locks = $("#race-locks").checked;
+  const R = makeLedger({ alice: 10000, bob: 0 });
+  $("#race").disabled = true;
+  const results = await Promise.all(Array.from({ length: 50 }, (_, i) =>
+    transfer(R, "race-" + i, { from: "alice", to: "bob", amt: 1000 }, { locks })));
+  const ok = results.filter(r => r.status === 201).length;
+  const created = R.acc.alice.bal + R.acc.bob.bal - 10000;
+  $("#race-out").innerHTML = `<span class="big ${ok > 10 ? "bad" : ""}">${ok}</span><span class="mute">transfers succeeded${created ? ` · ${fmt(created)} of money appeared from nowhere` : " · not a cent created or lost"}</span>`;
+  $("#race-cmp").innerHTML = cmp([
+    ["Alice's balance", R.acc.alice.bal],
+    ["Alice's entries say", sumFor(R, "alice"), R.acc.alice.bal !== sumFor(R, "alice")],
+    ["Bob received", R.acc.bob.bal, R.acc.bob.bal > 10000],
+  ]);
+  $("#race").disabled = false;
+}
+
+$("#f").addEventListener("submit", send);
+$("#newkey").addEventListener("click", () => { $("#key").value = newKey(); });
+$("#reset").addEventListener("click", reset);
+$("#storm").addEventListener("click", storm);
+$("#race").addEventListener("click", race);
+reset();
+}
+</script>
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+</body>
+</html>

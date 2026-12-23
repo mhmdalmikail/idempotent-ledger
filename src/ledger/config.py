@@ -13,6 +13,7 @@ class Settings:
     outbox_batch_size: int
     worker_metrics_port: int
     log_level: str
+    demo_mode: bool
 
 
 def get_settings() -> Settings:
@@ -27,4 +28,5 @@ def get_settings() -> Settings:
         outbox_batch_size=int(env("OUTBOX_BATCH_SIZE", "50")),
         worker_metrics_port=int(env("WORKER_METRICS_PORT", "9101")),
         log_level=env("LOG_LEVEL", "INFO"),
+        demo_mode=env("DEMO_MODE", "").lower() in ("1", "true", "yes"),
     )

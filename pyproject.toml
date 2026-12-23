@@ -22,7 +22,7 @@ dev = ["pytest>=8", "pytest-asyncio>=0.23", "ruff>=0.5"]
 where = ["src"]
 
 [tool.setuptools.package-data]
-ledger = ["schema.sql"]
+ledger = ["schema.sql", "static/*.html"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
