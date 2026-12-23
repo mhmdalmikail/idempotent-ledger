@@ -9,6 +9,11 @@ structured logs, Prometheus metrics, and health checks.
 
 Built with **Python · FastAPI · PostgreSQL · asyncpg · Prometheus · Docker · GitHub Actions**.
 
+![The interactive demo running against the real API: a lost response is retried safely with the same key, while a naive client that retries with a new key charges Alice twice](docs/demo-transfers.png)
+
+*The [interactive demo](#try-it-in-your-browser), live against the API and PostgreSQL. Retrying a lost
+response with the same key is replayed; a naive client that retries with a new key charges Alice twice.*
+
 ## Try it in your browser
 
 ```bash
@@ -25,6 +30,8 @@ Open **http://localhost:8000** for an interactive demo running against the real 
 - **Race 50 transfers** for a balance that covers 10: exactly 10 succeed.
 - **Look inside:** ledger entries, stored idempotency keys and outbox events being delivered by the worker,
   with live checks that entries sum to zero and every balance matches its entries.
+
+![Stress tests against the real API: 100 identical requests without idempotency keys charge Alice 4 times; 50 racing transfers with row locks let exactly 10 through](docs/demo-stress.png)
 
 Opened without the API (e.g. as a plain file), the page runs the same rules as an in-browser simulation,
 where you can also switch row locks off and watch money appear from nowhere.
