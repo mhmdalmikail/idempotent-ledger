@@ -9,6 +9,29 @@ structured logs, Prometheus metrics, and health checks.
 
 Built with **Python · FastAPI · PostgreSQL · asyncpg · Prometheus · Docker · GitHub Actions**.
 
+## Try it in your browser
+
+```bash
+docker compose up --build
+```
+
+Open **http://localhost:8000** for an interactive demo running against the real API and PostgreSQL:
+
+- **Send transfers** with an `Idempotency-Key`. Press Send twice and the second is replayed, not charged.
+- **Lose the response on purpose.** The ledger moves the money, the reply is dropped, and the client retries
+  with the same key and gets the original transfer back. Switch to a "naive client" that retries with a
+  new key and watch the customer get charged twice.
+- **Fire 100 identical requests** at once (charged once), or with keys off (charged 4 times).
+- **Race 50 transfers** for a balance that covers 10: exactly 10 succeed.
+- **Look inside:** ledger entries, stored idempotency keys and outbox events being delivered by the worker,
+  with live checks that entries sum to zero and every balance matches its entries.
+
+Opened without the API (e.g. as a plain file), the page runs the same rules as an in-browser simulation,
+where you can also switch row locks off and watch money appear from nowhere.
+
+The demo is enabled by `DEMO_MODE=true` (set in `docker-compose.yml`). It adds `/` and a read-only
+`/demo/state` endpoint, which shows other clients' recent keys, so keep it off in production.
+
 ## The guarantee, proven by tests
 
 | Scenario | Test | Result |
@@ -86,6 +109,7 @@ docker compose up --build
 
 | Service | URL |
 |---|---|
+| Interactive demo | http://localhost:8000 |
 | API + interactive docs | http://localhost:8000/docs |
 | Worker metrics | http://localhost:9101/metrics |
 | Prometheus | http://localhost:9090 |
@@ -153,6 +177,7 @@ src/ledger/
   worker.py         # outbox relay with retries / dead-letter
   observability.py  # JSON logging, request IDs, Prometheus metrics
   schema.sql        # tables, constraints, indexes
+  static/index.html # interactive demo (live against the API, or simulated)
 tests/              # concurrency, invariants, outbox, ops endpoints
 ```
 

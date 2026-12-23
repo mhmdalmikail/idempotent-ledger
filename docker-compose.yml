@@ -15,6 +15,7 @@ services:
     build: .
     environment:
       DATABASE_URL: postgresql://ledger:ledger@postgres:5432/ledger
+      DEMO_MODE: "true"   # serves the interactive demo at http://localhost:8000; never in production
     ports: ["8000:8000"]
     depends_on:
       postgres: { condition: service_healthy }
