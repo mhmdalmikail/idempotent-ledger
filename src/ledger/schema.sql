@@ -22,6 +22,9 @@ CREATE TABLE IF NOT EXISTS transfers (
     CHECK (from_account_id <> to_account_id)
 );
 
+-- Optional free-text note, written by whoever sends the transfer (so: untrusted input for readers).
+ALTER TABLE transfers ADD COLUMN IF NOT EXISTS memo TEXT;
+
 -- Double-entry bookkeeping: every transfer writes one debit (-) and one credit (+).
 -- Invariant: SUM(amount_cents) over all entries is always 0.
 CREATE TABLE IF NOT EXISTS ledger_entries (

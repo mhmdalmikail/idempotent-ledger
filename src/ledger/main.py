@@ -82,8 +82,8 @@ def create_app(demo_mode: bool | None = None) -> FastAPI:
         limit: int = Query(50, ge=1, le=500),
     ):
         rows = await pool.fetch(
-            "SELECT id, transfer_id, amount_cents, created_at FROM ledger_entries "
-            "WHERE account_id = $1 AND id > $2 ORDER BY id LIMIT $3",
+            "SELECT e.id, e.transfer_id, e.amount_cents, e.created_at, t.memo FROM ledger_entries e "
+            "JOIN transfers t ON t.id = e.transfer_id WHERE e.account_id = $1 AND e.id > $2 ORDER BY e.id LIMIT $3",
             account_id, after_id, limit,
         )
         return [dict(r) for r in rows]

@@ -91,3 +91,19 @@ async def test_entries_are_cursor_paginated(client, make_account):
     assert len(page1) == 2 and len(page2) == 2
     assert page1[-1]["id"] < page2[0]["id"]
     assert sum(e["amount_cents"] for e in page1 + page2) == 1_000 - 300
+
+
+async def test_memo_is_stored_replayed_and_listed(client, make_account):
+    alice = await make_account("alice", funded=1_000)
+    bob = await make_account("bob")
+    body = {**transfer_body(alice, bob, 250), "memo": "Lunch at Sami's"}
+    first = await client.post("/transfers", headers={"Idempotency-Key": "memo-1"}, json=body)
+    retry = await client.post("/transfers", headers={"Idempotency-Key": "memo-1"}, json=body)
+    assert first.json()["memo"] == retry.json()["memo"] == "Lunch at Sami's"
+
+    entries = (await client.get(f"/accounts/{bob}/entries")).json()
+    assert entries[-1]["memo"] == "Lunch at Sami's"
+
+    too_long = await client.post("/transfers", headers={"Idempotency-Key": "memo-2"},
+                                 json={**body, "memo": "x" * 141})
+    assert too_long.status_code == 422

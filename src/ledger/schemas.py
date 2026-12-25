@@ -24,6 +24,7 @@ class TransferCreate(BaseModel):
     to_account_id: UUID
     amount_cents: int = Field(gt=0, le=10**12)
     currency: str = Currency
+    memo: str | None = Field(default=None, max_length=140, description="Optional note shown with the transfer")
 
     @model_validator(mode="after")
     def distinct_accounts(self):
@@ -37,3 +38,4 @@ class EntryOut(BaseModel):
     transfer_id: UUID
     amount_cents: int
     created_at: datetime
+    memo: str | None = None

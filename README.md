@@ -144,7 +144,7 @@ The second call returns the same transfer with `Idempotent-Replayed: true`.
 | `POST` | `/accounts` | `{name, currency}` |
 | `GET` | `/accounts/{id}` | current balance |
 | `GET` | `/accounts/{id}/entries?after_id=&limit=` | cursor-paginated ledger entries |
-| `POST` | `/transfers` | **requires `Idempotency-Key`**; `{from_account_id, to_account_id, amount_cents, currency}` |
+| `POST` | `/transfers` | **requires `Idempotency-Key`**; `{from_account_id, to_account_id, amount_cents, currency, memo?}` (memo ≤ 140 chars) |
 | `GET` | `/health` · `/ready` · `/metrics` | liveness, DB readiness, Prometheus |
 
 Errors share one shape: `{"error": {"code": "insufficient_funds", "message": "…"}}`.

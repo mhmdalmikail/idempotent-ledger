@@ -97,9 +97,9 @@ async def _execute_transfer(conn: asyncpg.Connection, key: str, req: TransferCre
         return Result(422, _error("insufficient_funds", "Source account balance is too low."))
 
     transfer = await conn.fetchrow(
-        "INSERT INTO transfers (from_account_id, to_account_id, amount_cents, currency, idempotency_key) "
-        "VALUES ($1, $2, $3, $4, $5) RETURNING id, created_at",
-        req.from_account_id, req.to_account_id, req.amount_cents, req.currency, key,
+        "INSERT INTO transfers (from_account_id, to_account_id, amount_cents, currency, idempotency_key, memo) "
+        "VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, created_at",
+        req.from_account_id, req.to_account_id, req.amount_cents, req.currency, key, req.memo,
     )
     await conn.executemany(
         "INSERT INTO ledger_entries (transfer_id, account_id, amount_cents) VALUES ($1, $2, $3)",
@@ -116,6 +116,7 @@ async def _execute_transfer(conn: asyncpg.Connection, key: str, req: TransferCre
         "to_account_id": str(req.to_account_id),
         "amount_cents": req.amount_cents,
         "currency": req.currency,
+        "memo": req.memo,
         "created_at": transfer["created_at"].isoformat(),
     }
     await conn.execute(
